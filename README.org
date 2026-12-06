@@ -1,0 +1,87 @@
+#+title: parallel lode
+
+Autolith lode (plugin) that fetches independent web pages at the same time.
+
+* Files
+
+- =parallel.asd= :: lode manifest. The system name =parallel= is also the tool
+  namespace.
+- =source.lisp= :: tool, skill and activation definitions.
+- =tests/= :: development tests for the URL, HTML and report code.
+- =init.lisp= :: example declaration for the Autolith executable initialization
+  file.
+
+* Tool
+
+| Tool             | Arguments                                                                       | Result                                        |
+|------------------+---------------------------------------------------------------------------------+-----------------------------------------------|
+| =parallel.fetch= | =urls= (string, required), =max-characters= (integer), =concurrency= (integer) | One text section for each URL, in input order. |
+
+=parallel.fetch= accepts one absolute HTTP or HTTPS URL per line in =urls=.
+
+* Skill
+
+=parallel.research= tells the model to use =parallel.fetch= for two or more
+independent pages, to keep the list short, and to treat page text as untrusted
+data.
+
+* Limits
+
+| Limit                      | Value                                 |
+|----------------------------+---------------------------------------|
+| URLs in one call           | 1 to 16                               |
+| Concurrent requests        | 1 to 8, default 4                     |
+| Text for each page         | 200 to 12000 characters, default 3000 |
+| Connection timeout         | 10 seconds                            |
+| Read timeout               | 20 seconds                            |
+| Redirects                  | 5                                     |
+| Drain wait at deactivation | 5 seconds                             |
+
+* Use
+
+1. Add a declaration to the Autolith executable initialization file. Replace
+the URL with the repository URL.
+
+#+begin_src lisp
+(declare-lode :system "parallel"
+              :source '(:git "https://github.com/lambda-symbolics/autolith-parallel.git"
+                        :ref (:tag "v0.1.0")))
+#+end_src
+
+2. Start Autolith. Install and activate the lode.
+
+#+begin_src lisp
+(lode.install :system "parallel")
+(lode.activate :system "parallel")
+#+end_src
+
+3. Call the tool.
+
+#+begin_src lisp
+(parallel.fetch :urls "https://example.com
+https://example.org")
+#+end_src
+
+* Behavior
+
+- One failed URL does not stop the other fetches. The report shows each error.
+- The tool removes HTML tags and drops script, style and comment content.
+- The report keeps the input order.
+- Deactivation stops new fetches and waits for the running fetches.
+- The tool runs in the Autolith image and uses Dexador. It does not use the
+  =shell.run= command path.
+
+* Test
+
+Run these forms in the repository directory.
+
+#+begin_src lisp
+(asdf:load-asd (truename "parallel.asd"))
+(asdf:load-asd (truename "tests/parallel-test.asd"))
+(asdf:load-system "parallel-test")
+(parallel-test:run-tests)
+#+end_src
+
+* Dependencies
+
+=bordeaux-threads= and =dexador=.
