@@ -45,6 +45,13 @@
           (format nil "~{~A~%~}" urls))
     arguments))
 
+(defun search-arguments (&rest keys-and-values)
+  "Return an argument table that holds KEYS-AND-VALUES."
+  (let ((arguments (make-hash-table :test #'equal)))
+    (loop for (key value) on keys-and-values by #'cddr
+          do (setf (gethash key arguments) value))
+    arguments))
+
 ;;;; -- Cases --
 
 (defun test-lines ()
@@ -176,6 +183,145 @@ line")
     (funcall cleanup)
     (check "inactive after cleanup" parallel-lode::*active-p* nil)))
 
+(defun test-search-queries ()
+  (check "search queries"
+         (parallel-lode::parallel--search-queries
+          (search-arguments "search_queries" "alpha beta
+gamma delta"))
+         '("alpha beta" "gamma delta"))
+  (check-error "empty search queries"
+               (lambda ()
+                 (parallel-lode::parallel--search-queries
+                  (make-hash-table :test #'equal))))
+  (check-error "too many search queries"
+               (lambda ()
+                 (parallel-lode::parallel--search-queries
+                  (search-arguments "search_queries"
+                                    (format nil "~{~A~%~}"
+                                            '("a" "b" "c" "d" "e" "f"))))))
+  (check-error "long search query"
+               (lambda ()
+                 (parallel-lode::parallel--search-queries
+                  (search-arguments "search_queries"
+                                    (make-string 201 :initial-element #\a))))))
+
+(defun test-search-mode ()
+  (check "default search mode"
+         (parallel-lode::parallel--search-mode (make-hash-table :test #'equal))
+         "fast")
+  (check "upper search mode"
+         (parallel-lode::parallel--search-mode
+          (search-arguments "mode" " TURBO "))
+         "turbo")
+  (check-error "unknown search mode"
+               (lambda ()
+                 (parallel-lode::parallel--search-mode
+                  (search-arguments "mode" "quick"))))
+  (check "date"
+         (parallel-lode::parallel--date-p "2026-01-01")
+         t)
+  (check "short date"
+         (parallel-lode::parallel--date-p "2026-1-1")
+         nil)
+  (check-error "bad date argument"
+               (lambda ()
+                 (parallel-lode::parallel--after-date
+                  (search-arguments "after_date" "January 2026")))))
+
+(defun test-search-key ()
+  (let ((parallel-lode::*api-key-variable* "PARALLEL_LODE_TEST_UNSET_KEY"))
+    (check-error "missing api key"
+                 (lambda ()
+                   (parallel-lode::parallel--api-key))))
+  (check "api key text"
+         (parallel-lode::parallel--api-key-value " key ")
+         "key")
+  (check-error "blank api key"
+               (lambda ()
+                 (parallel-lode::parallel--api-key-value "  "))))
+
+(defun test-search-request ()
+  (let* ((arguments (search-arguments
+                     "objective"       "Find release notes."
+                     "search_queries"  "release notes
+version history"
+                     "mode"            "turbo"
+                     "max_results"     99
+                     "max_characters"  500
+                     "include_domains" "example.com
+*.example.org"
+                     "exclude_domains" "example.com/archive/*"
+                     "after_date"      "2026-01-01"))
+         (request  (parallel-lode::parallel--parse-json
+                    (parallel-lode::parallel--search-request arguments)))
+         (advanced (parallel-lode::parallel--json-get request "advanced_settings"))
+         (policy   (parallel-lode::parallel--json-get advanced "source_policy")))
+    (check "request queries"
+           (parallel-lode::parallel--json-list
+            (parallel-lode::parallel--json-get request "search_queries"))
+           '("release notes" "version history"))
+    (check "request objective"
+           (parallel-lode::parallel--json-get request "objective")
+           "Find release notes.")
+    (check "request mode"
+           (parallel-lode::parallel--json-get request "mode")
+           "turbo")
+    (check "request characters"
+           (parallel-lode::parallel--json-get request "max_chars_total")
+           1000)
+    (check "request results"
+           (parallel-lode::parallel--json-get advanced "max_results")
+           20)
+    (check "request include"
+           (parallel-lode::parallel--json-list
+            (parallel-lode::parallel--json-get policy "include_domains"))
+           '("example.com" "*.example.org"))
+    (check "request exclude"
+           (parallel-lode::parallel--json-list
+            (parallel-lode::parallel--json-get policy "exclude_domains"))
+           '("example.com/archive/*"))
+    (check "request after date"
+           (parallel-lode::parallel--json-get policy "after_date")
+           "2026-01-01"))
+  (let* ((arguments (search-arguments "search_queries" "alpha"))
+         (request   (parallel-lode::parallel--parse-json
+                     (parallel-lode::parallel--search-request arguments))))
+    (check "minimal request keys"
+           (sort (loop for key being the hash-keys of request collect key)
+                 #'string<)
+           '("mode" "search_queries"))
+    (check "minimal request mode"
+           (parallel-lode::parallel--json-get request "mode")
+           "fast")))
+
+(defun test-search-report ()
+  (let* ((json (concatenate 'string
+                            "{\"search_id\":\"search_1\",\"results\":["
+                            "{\"url\":\"https://a.example/1\","
+                            "\"title\":\"A title\","
+                            "\"publish_date\":\"2026-02-03\","
+                            "\"excerpts\":[\"First excerpt.\",\"Second excerpt.\"]},"
+                            "{\"url\":\"https://b.example/2\",\"title\":null,"
+                            "\"excerpts\":[]}],"
+                            "\"warnings\":[\"input reduced\"]}"))
+         (report (parallel-lode::parallel--render-search-report
+                  (parallel-lode::parallel--parse-json json))))
+    (check "search report" report
+           (format nil
+                   (concatenate 'string
+                                "search search_1, 2 results~%"
+                                "warning: input reduced~%"
+                                "~%1. A title~%"
+                                "   https://a.example/1~%"
+                                "   published 2026-02-03~%"
+                                "~%First excerpt.~%"
+                                "~%Second excerpt.~%"
+                                "~%2. https://b.example/2~%")))
+    (check "empty search report"
+           (parallel-lode::parallel--render-search-report
+            (parallel-lode::parallel--parse-json "{\"results\":[]}"))
+           (format nil "search unknown, 0 results~%"))))
+
 ;;;; -- Entry --
 
 (defun run-tests ()
@@ -186,7 +332,12 @@ line")
     (test-urls)
     (test-integer)
     (test-html)
-    (test-report)
+      (test-report)
+      (test-search-queries)
+      (test-search-mode)
+      (test-search-key)
+      (test-search-request)
+      (test-search-report)
     (test-state)
     (format t "~&~D checks, ~D failed.~%" *checks* *failures*)
     (when (plusp *failures*)

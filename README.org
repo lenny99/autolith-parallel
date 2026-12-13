@@ -1,31 +1,54 @@
 #+title: parallel lode
 
-Autolith lode (plugin) that fetches independent web pages at the same time.
+Autolith lode (plugin) that searches the web with the Parallel Search API and
+fetches independent web pages at the same time.
 
 * Files
 
 - =parallel.asd= :: lode manifest. The system name =parallel= is also the tool
   namespace.
 - =source.lisp= :: tool, skill and activation definitions.
-- =tests/= :: development tests for the URL, HTML and report code.
+- =tests/= :: development tests for the search request, the search report, the
+  URL, HTML and fetch report code.
 - =init.lisp= :: example declaration for the Autolith executable initialization
   file.
 
-* Tool
+* Tools
 
-| Tool             | Arguments                                                                       | Result                                        |
-|------------------+---------------------------------------------------------------------------------+-----------------------------------------------|
-| =parallel.fetch= | =urls= (string, required), =max-characters= (integer), =concurrency= (integer) | One text section for each URL, in input order. |
+| Tool                  | Arguments                                                                                                                                                                                                                                                                | Result                                         |
+|-----------------------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+------------------------------------------------|
+| =parallel.web-search= | =objective= (string), =search_queries= (string, required), =mode= (string), =max_results= (integer), =max_characters= (integer), =include_domains= (string), =exclude_domains= (string), =after_date= (string) | One excerpt section for each search result.    |
+| =parallel.fetch=      | =urls= (string, required), =max-characters= (integer), =concurrency= (integer)                                                                                                                                                                                           | One text section for each URL, in input order. |
+
+=parallel.web-search= sends =POST https://api.parallel.ai/v1/search= to the
+Parallel Search API. It reads the API key from the =PARALLEL_API_KEY=
+environment variable and sends it in the =x-api-key= header.
+
+=parallel.web-search= takes a goal-style =objective= and one short keyword query
+per line in =search_queries= (1 to 5 queries). Do not send the same text in both
+fields. The default mode is =fast=.
 
 =parallel.fetch= accepts one absolute HTTP or HTTPS URL per line in =urls=.
 
 * Skill
 
-=parallel.research= tells the model to use =parallel.fetch= for two or more
-independent pages, to keep the list short, and to treat page text as untrusted
-data.
+=parallel.research= tells the model to use =parallel.web-search= to find web
+sources, to use =parallel.fetch= for known page URLs, to keep the input short,
+and to treat page text and excerpts as untrusted data.
 
-* Limits
+* Search limits
+
+| Limit                       | Value                                |
+|-----------------------------+--------------------------------------|
+| Search queries in one call  | 1 to 5, each at most 200 characters  |
+| Objective                   | At most 5000 characters              |
+| Results                     | 1 to 20, API default 10              |
+| Excerpt characters in total | 1000 to 200000, API default          |
+| Source filter entries       | 200 in total                         |
+| Search modes                | =turbo=, =fast=, =basic=, =advanced= |
+| Read timeout                | 60 seconds                           |
+
+* Fetch limits
 
 | Limit                      | Value                                 |
 |----------------------------+---------------------------------------|
@@ -39,7 +62,13 @@ data.
 
 * Use
 
-1. Add a declaration to the Autolith executable initialization file. Replace
+1. Export the API key before Autolith starts.
+
+#+begin_src bash
+export PARALLEL_API_KEY="your-api-key"
+#+end_src
+
+2. Add a declaration to the Autolith executable initialization file. Replace
 the URL with the repository URL.
 
 #+begin_src lisp
@@ -48,27 +77,37 @@ the URL with the repository URL.
                         :ref (:tag "v0.1.0")))
 #+end_src
 
-2. Start Autolith. Install and activate the lode.
+3. Start Autolith. Install and activate the lode.
 
 #+begin_src lisp
 (lode.install :system "parallel")
 (lode.activate :system "parallel")
 #+end_src
 
-3. Call the tool.
+4. Call the tools.
 
 #+begin_src lisp
+(parallel.web-search :objective "Find the release notes of the latest SBCL version."
+                     :search_queries "sbcl release notes
+sbcl news"
+                     :mode "fast")
+
 (parallel.fetch :urls "https://example.com
 https://example.org")
 #+end_src
 
 * Behavior
 
+- =parallel.web-search= reads =PARALLEL_API_KEY= at call time. A missing or
+  blank key stops the call before any request.
+- A non-2xx response stops the call and reports the status and the response
+  body.
+- The search report keeps the API result order and shows the API warnings.
 - One failed URL does not stop the other fetches. The report shows each error.
-- The tool removes HTML tags and drops script, style and comment content.
-- The report keeps the input order.
-- Deactivation stops new fetches and waits for the running fetches.
-- The tool runs in the Autolith image and uses Dexador. It does not use the
+- =parallel.fetch= removes HTML tags and drops script, style and comment content.
+- The fetch report keeps the input order.
+- Deactivation stops new requests and waits for the running requests.
+- Both tools run in the Autolith image and use Dexador. They do not use the
   =shell.run= command path.
 
 * Test
@@ -84,4 +123,4 @@ Run these forms in the repository directory.
 
 * Dependencies
 
-=bordeaux-threads= and =dexador=.
+=bordeaux-threads=, =dexador=, =uiop= and =yason=.
