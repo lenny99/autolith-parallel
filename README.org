@@ -73,8 +73,7 @@ the URL with the repository URL.
 
 #+begin_src lisp
 (declare-lode :system "parallel"
-              :source '(:git "https://github.com/lambda-symbolics/autolith-parallel.git"
-                        :ref (:tag "v0.1.0")))
+              :source '(:git "https://github.com/lenny99/autolith-parallel.git")))
 #+end_src
 
 3. Start Autolith. Install and activate the lode.
